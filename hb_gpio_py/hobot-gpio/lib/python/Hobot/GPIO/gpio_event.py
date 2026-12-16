@@ -160,12 +160,18 @@ def _poll_thread(pin_info, pin_name):
             if fd is None or fd.closed:
                 continue
 
+            # Do not consume pending changes on a non-priority wakeup.
+            if not event_info[pin_name].init_flag and not (res[0][1] & EPOLLPRI):
+                continue
+
             fd = event_info[pin_name].fd_gpio_value
             fd.seek(0)
             gpio_value = fd.read().rstrip()
             if len(gpio_value) != 1:
                 thread_running = False
                 thread.exit()
+            if gpio_value not in ("0", "1"):
+                raise ValueError("Invalid GPIO value: %r" % gpio_value)
 
             if event_info[pin_name].init_flag:
                 mutex.acquire()
@@ -174,9 +180,9 @@ def _poll_thread(pin_info, pin_name):
                 mutex.release()
                 continue
             else:
-                if ((event_info[pin_name].edge == "RISING" and int(gpio_value) > int(event_info[pin_name].gpio_value)) or
-                    (event_info[pin_name].edge == "FALLING" and int(gpio_value) < int(event_info[pin_name].gpio_value)) or
-                    (event_info[pin_name].edge == "BOTH" and int(gpio_value) != int(event_info[pin_name].gpio_value))):
+                if (event_info[pin_name].edge in ("RISING", "FALLING") or
+                        (event_info[pin_name].edge == "BOTH" and
+                         int(gpio_value) != int(event_info[pin_name].gpio_value))):
 
                     # debounce the input event for the specified bouncetimez
                     time = datetime.now()
@@ -187,7 +193,7 @@ def _poll_thread(pin_info, pin_name):
                             (event_info[pin_name].lastcall == 0) or event_info[pin_name].lastcall > time):
                         mutex.acquire()
                         event_info[pin_name].lastcall = time
-                        event_info[pin_name].event_occurred = True
+                        event_info[pin_name].is_occurred = True
                         mutex.release()
                         _exe_callback(pin_name)
 
